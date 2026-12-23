@@ -130,10 +130,23 @@ class _EmotionHomeState extends State<EmotionHome> {
                       width: double.infinity,
                       height: 56,
                       child: ElevatedButton(
-                        onPressed: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Saved: ${emotion.label}')),
+                        onPressed: () async {
+                          final note = await Navigator.push<String>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => NoteScreen(emotion: emotion),
+                            ),
                           );
+                          if (!context.mounted) return;
+                          if (note != null) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Saved: ${emotion.label} — $note',
+                                ),
+                              ),
+                            );
+                          }
                         },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: Colors.black,
@@ -245,4 +258,121 @@ class FacePainter extends CustomPainter {
   @override
   bool shouldRepaint(FacePainter old) =>
       old.color != color || old.mouthCurve != mouthCurve;
+}
+
+class NoteScreen extends StatefulWidget {
+  final Emotion emotion;
+  const NoteScreen({super.key, required this.emotion});
+
+  @override
+  State<NoteScreen> createState() => _NoteScreenState();
+}
+
+class _NoteScreenState extends State<NoteScreen> {
+  final _noteController = TextEditingController();
+  final _tags = ['Work', 'Family', 'Health', 'Study', 'Friends', 'Money'];
+  final _selectedTags = <String>{};
+
+  @override
+  void dispose() {
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final emotion = widget.emotion;
+    return Scaffold(
+      backgroundColor: emotion.background,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        foregroundColor: const Color(0xFF3E2723),
+      ),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'You feel: ${emotion.label}',
+                style: const TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF3E2723),
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Why do you feel this way?',
+                style: TextStyle(fontSize: 17, color: Color(0xFF5D4037)),
+              ),
+              const SizedBox(height: 24),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: _tags.map((tag) {
+                  final selected = _selectedTags.contains(tag);
+                  return FilterChip(
+                    label: Text(tag),
+                    selected: selected,
+                    onSelected: (value) {
+                      setState(() {
+                        value
+                            ? _selectedTags.add(tag)
+                            : _selectedTags.remove(tag);
+                      });
+                    },
+                    selectedColor: emotion.accent,
+                    backgroundColor: Colors.white.withValues(alpha: 0.55),
+                    checkmarkColor: Colors.black87,
+                    labelStyle: const TextStyle(color: Colors.white),
+                    side: BorderSide.none,
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 24),
+              TextField(
+                controller: _noteController,
+                maxLines: 4,
+                decoration: InputDecoration(
+                  hintText: 'Write a short note...',
+                  filled: true,
+                  fillColor: Colors.white.withValues(alpha: 0.65),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(20),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              SizedBox(
+                width: double.infinity,
+                height: 56,
+                child: ElevatedButton(
+                  onPressed: () {
+                    final tags = _selectedTags.join(', ');
+                    final note = _noteController.text.trim();
+                    Navigator.pop(
+                      context,
+                      [tags, note].where((e) => e.isNotEmpty).join(' • '),
+                    );
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.black,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                  ),
+                  child: const Text('Save', style: TextStyle(fontSize: 17)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
