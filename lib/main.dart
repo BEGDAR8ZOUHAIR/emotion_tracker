@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() => runApp(const EmotionApp());
 
@@ -28,6 +31,55 @@ const emotions = <Emotion>[
   Emotion('Good', Color(0xFFA5D6A7), Color(0xFF66BB6A), 0.5),
   Emotion('Very good!', Color(0xFFFF8FAB), Color(0xFFFFD93D), 1),
 ];
+
+class EmotionEntry {
+  final int emotionIndex;
+  final String note;
+  final DateTime date;
+  EmotionEntry(this.emotionIndex, this.note, this.date);
+
+  Map<String, dynamic> toJson() => {
+    'emotionIndex': emotionIndex,
+    'note': note,
+    'date': date.toIso8601String(),
+  };
+
+  factory EmotionEntry.fromJson(Map<String, dynamic> json) => EmotionEntry(
+    json['emotionIndex'] as int,
+    json['note'] as String? ?? '',
+    DateTime.parse(json['date'] as String),
+  );
+}
+
+class EntryStorage {
+  static const _key = 'emotion_entries';
+
+  static Future<List<EmotionEntry>> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getStringList(_key) ?? [];
+    return raw.map((e) => EmotionEntry.fromJson(jsonDecode(e))).toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+  }
+
+  static Future<void> add(EmotionEntry entry) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getStringList(_key) ?? [];
+    raw.add(jsonEncode(entry.toJson()));
+    await prefs.setStringList(_key, raw);
+  }
+
+  static Future<void> delete(EmotionEntry entry) async {
+    final prefs = await SharedPreferences.getInstance();
+    final entries = await load();
+    entries.removeWhere(
+      (e) => e.date == entry.date && e.emotionIndex == entry.emotionIndex,
+    );
+    await prefs.setStringList(
+      _key,
+      entries.map((e) => jsonEncode(e.toJson())).toList(),
+    );
+  }
+}
 
 class EmotionHome extends StatefulWidget {
   const EmotionHome({super.key});
@@ -61,7 +113,35 @@ class _EmotionHomeState extends State<EmotionHome> {
             SafeArea(
               child: Column(
                 children: [
-                  const SizedBox(height: 48),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.bar_chart),
+                          color: const Color(0xFF3E2723),
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const StatsScreen(),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.history),
+                          color: const Color(0xFF3E2723),
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const HistoryScreen(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 24),
                   const Text(
                     'How are you\nfeeling today?',
                     textAlign: TextAlign.center,
@@ -139,6 +219,10 @@ class _EmotionHomeState extends State<EmotionHome> {
                           );
                           if (!context.mounted) return;
                           if (note != null) {
+                            await EntryStorage.add(
+                              EmotionEntry(_index, note, DateTime.now()),
+                            );
+                            if (!context.mounted) return;
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
                                 content: Text(
@@ -327,7 +411,7 @@ class _NoteScreenState extends State<NoteScreen> {
                     selectedColor: emotion.accent,
                     backgroundColor: Colors.white.withValues(alpha: 0.55),
                     checkmarkColor: Colors.black87,
-                    labelStyle: const TextStyle(color: Colors.white),
+                    labelStyle: const TextStyle(color: Colors.black87),
                     side: BorderSide.none,
                   );
                 }).toList(),
@@ -372,6 +456,140 @@ class _NoteScreenState extends State<NoteScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class HistoryScreen extends StatefulWidget {
+  const HistoryScreen({super.key});
+
+  @override
+  State<HistoryScreen> createState() => _HistoryScreenState();
+}
+
+class _HistoryScreenState extends State<HistoryScreen> {
+  late Future<List<EmotionEntry>> _entries = EntryStorage.load();
+
+  String _formatDate(DateTime d) =>
+      '${d.day}/${d.month}/${d.year}  ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('History')),
+      body: FutureBuilder<List<EmotionEntry>>(
+        future: _entries,
+        builder: (context, snapshot) {
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final entries = snapshot.data!;
+          if (entries.isEmpty) {
+            return const Center(
+              child: Text('No emotions saved yet.\nSelect your first one!'),
+            );
+          }
+          return ListView.builder(
+            padding: const EdgeInsets.all(16),
+            itemCount: entries.length,
+            itemBuilder: (context, i) {
+              final entry = entries[i];
+              final emotion = emotions[entry.emotionIndex];
+              return Card(
+                color: emotion.background,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: ListTile(
+                  leading: CircleAvatar(backgroundColor: emotion.accent),
+                  title: Text(
+                    emotion.label,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    [
+                      _formatDate(entry.date),
+                      if (entry.note.isNotEmpty) entry.note,
+                    ].join('\n'),
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () async {
+                      await EntryStorage.delete(entry);
+                      setState(() => _entries = EntryStorage.load());
+                    },
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+class StatsScreen extends StatelessWidget {
+  const StatsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Your week')),
+      body: FutureBuilder<List<EmotionEntry>>(
+        future: EntryStorage.load(),
+        builder: (context, snapshot) {
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final entries = snapshot.data!;
+          final counts = List<int>.filled(emotions.length, 0);
+          for (final e in entries) {
+            counts[e.emotionIndex]++;
+          }
+          final maxCount = counts.fold(1, (a, b) => a > b ? a : b);
+          final days = entries
+              .map((e) => DateTime(e.date.year, e.date.month, e.date.day))
+              .toSet()
+              .length;
+
+          return Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${entries.length} check-ins • $days active days',
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 32),
+                for (var i = 0; i < emotions.length; i++) ...[
+                  Row(
+                    children: [
+                      SizedBox(width: 86, child: Text(emotions[i].label)),
+                      Expanded(
+                        child: LinearProgressIndicator(
+                          value: counts[i] / maxCount,
+                          minHeight: 18,
+                          borderRadius: BorderRadius.circular(99),
+                          backgroundColor: Colors.black12,
+                          color: emotions[i].accent,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text('${counts[i]}'),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                ],
+              ],
+            ),
+          );
+        },
       ),
     );
   }
