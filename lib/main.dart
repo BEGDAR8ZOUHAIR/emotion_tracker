@@ -1,9 +1,63 @@
 import 'dart:convert';
 
+import 'package:equatable/equatable.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-void main() => runApp(const EmotionApp());
+void main() => runApp(
+      BlocProvider(
+        create: (_) => EmotionBloc(),
+        child: const EmotionApp(),
+      ),
+    );
+
+// ---------- BLOC ----------
+sealed class EmotionEvent extends Equatable {
+  const EmotionEvent();
+  @override
+  List<Object?> get props => [];
+}
+
+class EmotionChanged extends EmotionEvent {
+  final int index;
+  const EmotionChanged(this.index);
+  @override
+  List<Object?> get props => [index];
+}
+
+class EmotionSaved extends EmotionEvent {
+  final String note;
+  const EmotionSaved(this.note);
+  @override
+  List<Object?> get props => [note];
+}
+
+class EmotionState extends Equatable {
+  final int index;
+  final bool saved;
+  const EmotionState({this.index = 4, this.saved = false});
+
+  EmotionState copyWith({int? index, bool? saved}) =>
+      EmotionState(index: index ?? this.index, saved: saved ?? this.saved);
+
+  @override
+  List<Object?> get props => [index, saved];
+}
+
+class EmotionBloc extends Bloc<EmotionEvent, EmotionState> {
+  EmotionBloc() : super(const EmotionState()) {
+    on<EmotionChanged>((event, emit) {
+      emit(state.copyWith(index: event.index, saved: false));
+    });
+    on<EmotionSaved>((event, emit) async {
+      await EntryStorage.add(
+        EmotionEntry(state.index, event.note, DateTime.now()),
+      );
+      emit(state.copyWith(saved: true));
+    });
+  }
+}
 
 class EmotionApp extends StatelessWidget {
   const EmotionApp({super.key});
@@ -39,16 +93,16 @@ class EmotionEntry {
   EmotionEntry(this.emotionIndex, this.note, this.date);
 
   Map<String, dynamic> toJson() => {
-    'emotionIndex': emotionIndex,
-    'note': note,
-    'date': date.toIso8601String(),
-  };
+        'emotionIndex': emotionIndex,
+        'note': note,
+        'date': date.toIso8601String(),
+      };
 
   factory EmotionEntry.fromJson(Map<String, dynamic> json) => EmotionEntry(
-    json['emotionIndex'] as int,
-    json['note'] as String? ?? '',
-    DateTime.parse(json['date'] as String),
-  );
+        json['emotionIndex'] as int,
+        json['note'] as String? ?? '',
+        DateTime.parse(json['date'] as String),
+      );
 }
 
 class EntryStorage {
@@ -57,7 +111,9 @@ class EntryStorage {
   static Future<List<EmotionEntry>> load() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getStringList(_key) ?? [];
-    return raw.map((e) => EmotionEntry.fromJson(jsonDecode(e))).toList()
+    return raw
+        .map((e) => EmotionEntry.fromJson(jsonDecode(e)))
+        .toList()
       ..sort((a, b) => b.date.compareTo(a.date));
   }
 
@@ -89,7 +145,6 @@ class EmotionHome extends StatefulWidget {
 
 class _EmotionHomeState extends State<EmotionHome> {
   final _controller = PageController(initialPage: 4);
-  int _index = 4;
 
   @override
   void dispose() {
@@ -99,8 +154,10 @@ class _EmotionHomeState extends State<EmotionHome> {
 
   @override
   Widget build(BuildContext context) {
-    final emotion = emotions[_index];
-    return Scaffold(
+    return BlocBuilder<EmotionBloc, EmotionState>(
+      builder: (context, state) {
+        final emotion = emotions[state.index];
+        return Scaffold(
       body: AnimatedContainer(
         duration: const Duration(milliseconds: 450),
         curve: Curves.easeInOut,
@@ -108,7 +165,9 @@ class _EmotionHomeState extends State<EmotionHome> {
         child: Stack(
           children: [
             Positioned.fill(
-              child: CustomPaint(painter: WavePainter(emotion.accent)),
+              child: CustomPaint(
+                painter: WavePainter(emotion.accent),
+              ),
             ),
             SafeArea(
               child: Column(
@@ -168,7 +227,7 @@ class _EmotionHomeState extends State<EmotionHome> {
                     child: PageView.builder(
                       controller: _controller,
                       itemCount: emotions.length,
-                      onPageChanged: (i) => setState(() => _index = i),
+                      onPageChanged: (i) => context.read<EmotionBloc>().add(EmotionChanged(i)),
                       itemBuilder: (context, i) {
                         return Center(
                           child: TweenAnimationBuilder<double>(
@@ -194,10 +253,12 @@ class _EmotionHomeState extends State<EmotionHome> {
                       return AnimatedContainer(
                         duration: const Duration(milliseconds: 300),
                         margin: const EdgeInsets.symmetric(horizontal: 4),
-                        width: i == _index ? 24 : 8,
+                        width: i == state.index ? 24 : 8,
                         height: 8,
                         decoration: BoxDecoration(
-                          color: i == _index ? Colors.black87 : Colors.black26,
+                          color: i == state.index
+                              ? Colors.black87
+                              : Colors.black26,
                           borderRadius: BorderRadius.circular(99),
                         ),
                       );
@@ -219,10 +280,9 @@ class _EmotionHomeState extends State<EmotionHome> {
                           );
                           if (!context.mounted) return;
                           if (note != null) {
-                            await EntryStorage.add(
-                              EmotionEntry(_index, note, DateTime.now()),
-                            );
-                            if (!context.mounted) return;
+                            context
+                                .read<EmotionBloc>()
+                                .add(EmotionSaved(note));
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
                                 content: Text(
@@ -251,7 +311,9 @@ class _EmotionHomeState extends State<EmotionHome> {
             ),
           ],
         ),
-      ),
+        ),
+      );
+      },
     );
   }
 }
@@ -266,12 +328,9 @@ class WavePainter extends CustomPainter {
     final path = Path()
       ..moveTo(size.width * 0.72, 0)
       ..cubicTo(
-        size.width * 0.55,
-        size.height * 0.35,
-        size.width * 1.05,
-        size.height * 0.55,
-        size.width * 0.82,
-        size.height,
+        size.width * 0.55, size.height * 0.35,
+        size.width * 1.05, size.height * 0.55,
+        size.width * 0.82, size.height,
       )
       ..lineTo(size.width, size.height)
       ..lineTo(size.width, 0)
@@ -297,28 +356,16 @@ class FacePainter extends CustomPainter {
 
     final eyePaint = Paint()..color = const Color(0xFF3E2723);
     canvas.drawCircle(
-      center + Offset(-radius * 0.35, -radius * 0.2),
-      9,
-      eyePaint,
-    );
+      center + Offset(-radius * 0.35, -radius * 0.2), 9, eyePaint);
     canvas.drawCircle(
-      center + Offset(radius * 0.35, -radius * 0.2),
-      9,
-      eyePaint,
-    );
+      center + Offset(radius * 0.35, -radius * 0.2), 9, eyePaint);
 
     final cheekPaint = Paint()
       ..color = Colors.pinkAccent.withValues(alpha: 0.45);
     canvas.drawCircle(
-      center + Offset(-radius * 0.55, radius * 0.15),
-      14,
-      cheekPaint,
-    );
+      center + Offset(-radius * 0.55, radius * 0.15), 14, cheekPaint);
     canvas.drawCircle(
-      center + Offset(radius * 0.55, radius * 0.15),
-      14,
-      cheekPaint,
-    );
+      center + Offset(radius * 0.55, radius * 0.15), 14, cheekPaint);
 
     final mouthPaint = Paint()
       ..color = const Color(0xFF3E2723)
